@@ -1,27 +1,26 @@
 // ==UserScript==
-// @name         AI答题
+// @name         AI答题助手
 // @namespace    https://github.com/QfangY/ai-answer
 // @homepageURL  https://github.com/QfangY/ai-answer
-// @icon         https://raw.githubusercontent.com/QfangY/ai-answer/main/icon.svg
-// @version      2.1.1
-// @description  学习通智能答题助手，支持多AI接口、自动识别题目和答题、可配置控制面板。
+// @icon         https://1828333021.v.123pan.cn/1828333021/41600992
+// @version      2.2.0
+// @description  通用AI答题助手，支持超星学习通、智慧树、雨课堂等主流平台，自动识别题目并AI答题。
 // @author       QfangY
 // @license      MIT
-// @match        https://mooc1.chaoxing.com/mooc-ans/mooc2/work/view*
-// @match        https://mooc1.chaoxing.com/mooc-ans/mooc2/work/dowork*
-// @match        https://mooc1.chaoxing.com/mooc-ans/mooc2/exam/*
-// @match        https://mooc1.chaoxing.com/mooc-ans/mooc-ans-work/*
+// @match        *://*/*
 // @grant        GM_setClipboard
 // @grant        GM_addStyle
 // @grant        GM_xmlhttpRequest
 // @grant        GM_setValue
 // @grant        GM_getValue
-// @connect      api.openai.com
 // @connect      api.deepseek.com
+// @connect      api.openai.com
+// @connect      api.xiaomimimo.com
 // @connect      dashscope.aliyuncs.com
 // @connect      open.bigmodel.cn
 // @connect      api-inference.modelscope.cn
-// @connect      *
+// @connect      localhost
+// @connect      127.0.0.1
 // @run-at       document-end
 // ==/UserScript==
 
@@ -99,6 +98,129 @@
 
     const saveAiConfig = () => saveJSON(STORAGE_KEYS.aiConfig, aiConfig);
     const saveUiSettings = () => saveJSON(STORAGE_KEYS.settings, uiSettings);
+
+    // ============================================================
+    //  平台检测
+    // ============================================================
+    const PLATFORM_RULES = [
+        {
+            id: 'chaoxing',
+            name: '超星学习通',
+            match: /chaoxing\.com|chaoxing\.cn/,
+            selectors: {
+                container: '.questionLi',
+                title: 'h3',
+                options: '.answerBg, .answer_item, .options li',
+                type: 'typename'
+            }
+        },
+        {
+            id: 'zhihuishu',
+            name: '智慧树',
+            match: /zhihuishu\.com/,
+            selectors: {
+                container: '.questionItem, .exam-item, .topic-item',
+                title: '.questionTitle, .topic-title, h3, h4',
+                options: '.optionItem, .topic-option li, .answer-option',
+                type: 'data-type'
+            }
+        },
+        {
+            id: 'yuketang',
+            name: '雨课堂',
+            match: /yuketang\.com|ykt\.io/,
+            selectors: {
+                container: '.question, .problem, .quiz-item',
+                title: '.question-title, .problem-title, h3',
+                options: '.option, .choice, .answer-item',
+                type: 'data-type'
+            }
+        },
+        {
+            id: 'icourse163',
+            name: '中国大学MOOC',
+            match: /icourse163\.org/,
+            selectors: {
+                container: '.u-questionItem, .question-item',
+                title: '.j-title, .question-title, h3',
+                options: '.u-optionItem, .option-item',
+                type: 'data-type'
+            }
+        },
+        {
+            id: 'mooc',
+            name: '学堂在线',
+            match: /xuetangx\.com/,
+            selectors: {
+                container: '.question, .problem-block',
+                title: '.question-title, h3',
+                options: '.option, .choice-item',
+                type: 'data-type'
+            }
+        }
+    ];
+
+    const GENERIC_SELECTORS = {
+        containers: [
+            '[class*="question"]', '[class*="Question"]',
+            '[class*="problem"]', '[class*="Problem"]',
+            '[class*="quiz"]', '[class*="Quiz"]',
+            '[class*="exam"]', '[class*="Exam"]',
+            '[class*="topic"]', '[class*="Topic"]',
+            '[class*="exercise"]', '[class*="Exercise"]',
+            '[id*="question"]', '[id*="problem"]',
+            'fieldset', '.question', '.problem'
+        ],
+        titles: [
+            'h3', 'h4', 'h5',
+            '[class*="title"]', '[class*="Title"]',
+            '[class*="stem"]', '[class*="Stem"]',
+            '[class*="题干"]', '[class*="题目"]'
+        ],
+        options: [
+            '[class*="option"]', '[class*="Option"]',
+            '[class*="choice"]', '[class*="Choice"]',
+            '[class*="answer"]', '[class*="Answer"]',
+            'input[type="radio"]', 'input[type="checkbox"]',
+            '.option', '.choice', '.answer'
+        ],
+        inputs: [
+            'input[type="text"]', 'input:not([type])',
+            'textarea', '[contenteditable="true"]'
+        ]
+    };
+
+    let currentPlatform = null;
+
+    function detectPlatform() {
+        const url = window.location.href;
+        for (const rule of PLATFORM_RULES) {
+            if (rule.match.test(url)) {
+                currentPlatform = rule;
+                return rule;
+            }
+        }
+        currentPlatform = null;
+        return null;
+    }
+
+    function hasAnswerArea() {
+        if (detectPlatform()) {
+            const containers = document.querySelectorAll(currentPlatform.selectors.container);
+            if (containers.length > 0) return true;
+        }
+        for (const selector of GENERIC_SELECTORS.containers) {
+            try {
+                const elements = document.querySelectorAll(selector);
+                if (elements.length > 0) {
+                    const hasOptions = elements[0].querySelectorAll(GENERIC_SELECTORS.options.join(', ')).length > 0;
+                    const hasInputs = elements[0].querySelectorAll(GENERIC_SELECTORS.inputs.join(', ')).length > 0;
+                    if (hasOptions || hasInputs) return true;
+                }
+            } catch (e) {}
+        }
+        return false;
+    }
 
     // ============================================================
     //  AI 接口请求
@@ -184,10 +306,55 @@
     }
 
     // ============================================================
-    //  题目识别
+    //  题目识别（通用版）
     // ============================================================
     let questionCache = null;
     let lastDetectTime = 0;
+
+    function getQuestionType(q, title) {
+        const typeAttr = q.getAttribute('typename') || q.getAttribute('data-type') || q.getAttribute('type') || '';
+        const titleLower = (title + typeAttr).toLowerCase();
+        if (typeAttr.includes('多选') || titleLower.includes('多选') || titleLower.includes('multiple')) return '多选题';
+        if (typeAttr.includes('判断') || titleLower.includes('判断') || titleLower.includes('true/false') || titleLower.includes('对错')) return '判断题';
+        if (typeAttr.includes('填空') || titleLower.includes('填空') || titleLower.includes('blank') || titleLower.includes('____')) return '填空题';
+        if (typeAttr.includes('简答') || typeAttr.includes('论述') || titleLower.includes('简答') || titleLower.includes('short answer')) return '简答题';
+        return '单选题';
+    }
+
+    function isAnswered(q) {
+        const selectedOptions = q.querySelectorAll('[class*="selected"], [class*="active"], [class*="checked"], [class*="on"], input[type="radio"]:checked, input[type="checkbox"]:checked');
+        for (const opt of selectedOptions) {
+            const style = opt.getAttribute('style') || '';
+            if (style.includes('background') || style.includes('color') ||
+                opt.classList.contains('on') || opt.classList.contains('selected') ||
+                opt.classList.contains('active') || opt.classList.contains('checked') ||
+                opt.classList.contains('click') || opt.checked) {
+                return true;
+            }
+        }
+        const inputs = q.querySelectorAll('input[type="text"], input:not([type]), textarea');
+        for (const input of inputs) {
+            if (input.value && input.value.trim().length > 0) return true;
+        }
+        const editors = q.querySelectorAll('.edui-body-container, [contenteditable="true"]');
+        for (const editor of editors) {
+            const text = editor.innerText?.trim();
+            if (text && text.length > 0 && !['请在此处输入答案', '请输入答案', '请输入'].includes(text)) return true;
+        }
+        const iframes = q.querySelectorAll('iframe');
+        for (const iframe of iframes) {
+            try {
+                const body = iframe.contentDocument?.body;
+                if (body && body.innerText?.trim()?.length > 0) return true;
+            } catch (e) {}
+        }
+        return false;
+    }
+
+    function getOptions(q) {
+        const selectors = currentPlatform ? currentPlatform.selectors.options : GENERIC_SELECTORS.options.join(', ');
+        return Array.from(q.querySelectorAll(selectors)).map(o => o.innerText.trim()).filter(Boolean);
+    }
 
     function detectQuestions(forceRefresh = false) {
         const now = Date.now();
@@ -195,69 +362,40 @@
             return questionCache;
         }
 
-        const items = document.querySelectorAll('.questionLi');
+        detectPlatform();
+
+        let items = [];
+        if (currentPlatform) {
+            items = document.querySelectorAll(currentPlatform.selectors.container);
+        }
+        if (!items.length) {
+            for (const selector of GENERIC_SELECTORS.containers) {
+                try {
+                    const found = document.querySelectorAll(selector);
+                    if (found.length > 0) {
+                        const hasOptions = found[0].querySelectorAll(GENERIC_SELECTORS.options.join(', ')).length > 0;
+                        const hasInputs = found[0].querySelectorAll(GENERIC_SELECTORS.inputs.join(', ')).length > 0;
+                        if (hasOptions || hasInputs) {
+                            items = found;
+                            break;
+                        }
+                    }
+                } catch (e) {}
+            }
+        }
+
         if (!items.length) {
             questionCache = [];
             return questionCache;
         }
 
         questionCache = Array.from(items).map((q, i) => {
-            const id = q.getAttribute('data') || q.id?.replace('question', '') || String(i + 1);
-            const title = q.querySelector('h3')?.innerText?.replace(/\s+/g, ' ').trim() || '';
-            const type = q.getAttribute('typename') || '';
-
-            let answered = false;
-            
-            // 检测选择题：查找选中的选项
-            const selectedOptions = q.querySelectorAll('.answerBg[style], .answerBg.on, .answerBg.selected, .answerBg.click, [class*="selected"]');
-            for (const opt of selectedOptions) {
-                const style = opt.getAttribute('style') || '';
-                if (style.includes('background') || style.includes('color') || 
-                    opt.classList.contains('on') || opt.classList.contains('selected') || 
-                    opt.classList.contains('click')) {
-                    answered = true;
-                    break;
-                }
-            }
-            
-            // 检测填空题/简答题：输入框有内容
-            if (!answered) {
-                const inputs = q.querySelectorAll('input[type="text"], input:not([type]), textarea');
-                for (const input of inputs) {
-                    if (input.value && input.value.trim().length > 0) {
-                        answered = true;
-                        break;
-                    }
-                }
-            }
-            
-            // 检测编辑器：有内容
-            if (!answered) {
-                const editors = q.querySelectorAll('.edui-body-container, [contenteditable="true"]');
-                for (const editor of editors) {
-                    const text = editor.innerText?.trim();
-                    if (text && text.length > 0 && text !== '请在此处输入答案' && text !== '请输入答案') {
-                        answered = true;
-                        break;
-                    }
-                }
-            }
-            
-            // 检测iframe编辑器
-            if (!answered) {
-                const iframes = q.querySelectorAll('iframe');
-                for (const iframe of iframes) {
-                    try {
-                        const body = iframe.contentDocument?.body;
-                        if (body && body.innerText?.trim()?.length > 0) {
-                            answered = true;
-                            break;
-                        }
-                    } catch (e) {}
-                }
-            }
-
-            const opts = Array.from(q.querySelectorAll('.answerBg, .answer_item, .options li')).map(o => o.innerText.trim()).filter(Boolean);
+            const id = q.getAttribute('data') || q.id?.replace('question', '') || q.getAttribute('data-id') || String(i + 1);
+            const titleSelectors = currentPlatform ? currentPlatform.selectors.title : GENERIC_SELECTORS.titles.join(', ');
+            const title = q.querySelector(titleSelectors)?.innerText?.replace(/\s+/g, ' ').trim() || '';
+            const type = getQuestionType(q, title);
+            const answered = isAnswered(q);
+            const opts = getOptions(q);
             return { id, title, type, options: opts, answered, element: q };
         });
 
@@ -1641,24 +1779,33 @@
     // ============================================================
     hookUEditor();
     hookPasteEvents();
-    
+
     const startUpdateGrid = () => {
         const grid = document.getElementById('yan-question-grid');
         if (grid && typeof updateQuestionGrid === 'function') {
             updateQuestionGrid(true);
         }
     };
-    
-    // 初始化并立即检测
-    init();
-    
-    // 页面加载后立即开始检测题目
-    setTimeout(() => {
-        startUpdateGrid();
-        log('🔍 正在检测页面题目...', '#74b9ff');
-    }, 1000);
-    
-    // 定期更新
-    setInterval(init, 5000);
-    setInterval(startUpdateGrid, 10000);
+
+    let ballVisible = false;
+
+    function checkAndShowBall() {
+        if (hasAnswerArea()) {
+            if (!ballVisible) {
+                init();
+                ballVisible = true;
+                log('🎯 检测到答题区域，AI答题助手已加载', '#55efc4');
+            }
+            startUpdateGrid();
+        } else {
+            const ball = document.getElementById('yan-ball');
+            const panel = document.getElementById('yan-panel');
+            if (ball) ball.style.display = 'none';
+            if (panel) panel.style.display = 'none';
+            ballVisible = false;
+        }
+    }
+
+    setTimeout(checkAndShowBall, 1000);
+    setInterval(checkAndShowBall, 5000);
 })();
